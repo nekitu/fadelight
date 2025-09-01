@@ -1,22 +1,27 @@
-#include <LowPower.h>
+#include <avr/sleep.h>
+#include <avr/interrupt.h>
 
 const int ledPin = 9;           // PWM pin for LED
-const int motionPin = 2;        // Digital input from PIR motion sensor
-const int fadeInTime = 2000;    // 2 seconds fade in
-const int fadeOutTime = 3000;   // 3 seconds fade out
-const int motionTimeout = 5000; // Time to wait before starting fade out (ms)
+const int motionPin = 2;        // Must be pin 2 (INT0), wakes up the arduino on motion
+const int fadeInTime = 2000;
+const int fadeOutTime = 3000;
+const int motionTimeout = 5000;
 
+volatile bool motionDetected = false;
 bool ledOn = false;
 unsigned long lastMotionTime = 0;
 
 void setup() {
   pinMode(ledPin, OUTPUT);
   pinMode(motionPin, INPUT);
+
+  attachInterrupt(digitalPinToInterrupt(motionPin), motionISR, RISING); // Wake on motion
   analogWrite(ledPin, 0);  // LED off
 }
 
 void loop() {
-  if (digitalRead(motionPin) == HIGH) {
+  if (motionDetected) {
+    motionDetected = false;
     lastMotionTime = millis();
     if (!ledOn) {
       fadeInLED();
@@ -24,13 +29,18 @@ void loop() {
     }
   }
 
+  // Check if timeout expired and no more motion
   if (ledOn && millis() - lastMotionTime > motionTimeout) {
     fadeOutLED();
     ledOn = false;
-    enterLowPower();
   }
 
-  delay(50);  // Short delay to debounce sensor input
+  // If LED is off and no motion — enter sleep
+  if (!ledOn) {
+    enterSleep();
+  }
+
+  delay(50);  // Basic debounce
 }
 
 void fadeInLED() {
@@ -48,9 +58,18 @@ void fadeOutLED() {
   analogWrite(ledPin, 0);
 }
 
-void enterLowPower() {
-  // Sleep for 8s chunks until motion is detected
-  while (digitalRead(motionPin) == LOW) {
-    LowPower.powerDown(SLEEP_8S, ADC_OFF, BOD_OFF);
-  }
+// Sleep mode without library
+void enterSleep() {
+  set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+  sleep_enable();
+  noInterrupts(); // Disable interrupts to ensure atomic operation
+  EIFR = bit(INTF0); // Clear INT0 flag
+  interrupts(); // Re-enable interrupts
+  sleep_cpu();  // Enter sleep — will wake on INT0
+  sleep_disable(); // Resume normal operation
+}
+
+// Interrupt Service Routine for motion
+void motionISR() {
+  motionDetected = true;
 }
